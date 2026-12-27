@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-capable" content="yes">
 <link rel="manifest" href="manifest.json">
 <link rel="apple-touch-icon" href="icon.png">
-<title>SpeedRead 2.1</title>
+<title>SpeedRead 2.2</title>
 <style>
 *{box-sizing:border-box}
 :root{
@@ -164,7 +164,7 @@ label{display:block;margin:12px 0}
 <input type="file" id="backupFile" accept=".json" hidden>
 </details>
 
-<p id="status" class="muted center">SpeedRead 2.1</p>
+<section class="panel"><h2>Время чтения сегодня</h2><div id="dailyTime" style="font-size:36px;color:var(--red);font-variant-numeric:tabular-nums">00:00:00</div><p id="weekly"></p><p id="streak"></p><p id="totals"></p><details><summary>История чтения</summary><div id="history"></div></details><p id="backupReminder" class="muted"></p><button id="quickBackup" class="full">Сохранить резервную копию в Файлы</button></section><p id="status" class="muted center">SpeedRead 2.2</p>
 </main>
 
 <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
@@ -174,6 +174,8 @@ label{display:block;margin:12px 0}
 const $=id=>document.getElementById(id);
 let books=[],current=0,words=[],pos=0;
 let playing=false,timer=null,db=null;
+let stats={},lastActive=0,lastBackup=0,ready=false;
+const localKey='speedread-progress-v22';
 
 function openDB(){
  return new Promise((resolve,reject)=>{
@@ -184,10 +186,15 @@ function openDB(){
  });
 }
 
+function day(t=Date.now()){const d=new Date(t);return d.getFullYear()+'-'+String(d.getMonth()+1).padStart(2,'0')+'-'+String(d.getDate()).padStart(2,'0');}
+function bucket(k){return stats[k]||(stats[k]={ms:0,words:0,finished:0});}
+function account(){if(!lastActive)return;const now=Date.now();let a=Math.max(lastActive,now-10000);while(a<now){const d=new Date(a);d.setHours(24,0,0,0);const end=Math.min(now,d.getTime());bucket(day(a)).ms+=end-a;a=end;}lastActive=now;}
+function clock(ms){return [Math.floor(ms/3600000),Math.floor(ms/60000)%60,Math.floor(ms/1000)%60].map(n=>String(n).padStart(2,'0')).join(':');}
+function showStats(){const today=day();$('dailyTime').textContent=clock(stats[today]?.ms||0);let week=0,streak=0;const d=new Date();for(let i=0;i<7;i++){const x=new Date(d);x.setDate(x.getDate()-i);week+=stats[day(x)]?.ms||0;}const x=new Date();if(!(stats[today]?.ms>0))x.setDate(x.getDate()-1);while(stats[day(x)]?.ms>0){streak++;x.setDate(x.getDate()-1);}$('weekly').textContent='За 7 дней: '+clock(week);$('streak').textContent='Дней подряд: '+streak;const all=Object.values(stats);$('totals').textContent='Слов показано: '+all.reduce((a,b)=>a+(b.words||0),0)+' · Книг завершено: '+all.reduce((a,b)=>a+(b.finished||0),0);const el=$('history');el.replaceChildren();for(const k of Object.keys(stats).sort().reverse()){const p=document.createElement('p');p.textContent=k+' — '+clock(stats[k].ms||0);el.append(p);}$('backupReminder').textContent=!lastBackup||Date.now()-lastBackup>7*86400000?'Рекомендуем сохранить свежую копию в iCloud Drive.':'Последний экспорт: '+new Date(lastBackup).toLocaleDateString();}
 function state(){
  if(books[current])books[current].pos=pos;
  return {
-  books,current,
+  books,current,stats,lastBackup,savedAt:Date.now(),
   speed:$('speed').value,
   font:$('font').value,
   pauses:$('pauses').checked,
@@ -196,9 +203,12 @@ function state(){
 }
 
 function save(){
+ if(!ready)return;
+ const snapshot=state();
+ try{localStorage.setItem(localKey,JSON.stringify({savedAt:snapshot.savedAt,stats,lastBackup,current,positions:books.map(b=>({name:b.name,length:b.text.length,pos:b.pos,marks:b.marks,finished:b.finished,fragment:b.text.trim().split(/\s+/).slice(b.pos,b.pos+8).join(' ')}))}));}catch(e){}
  if(!db)return;
  const tx=db.transaction('data','readwrite');
- tx.objectStore('data').put(state(),'state');
+ tx.objectStore('data').put(snapshot,'state');
  tx.onerror=()=>{
   $('status').textContent='Ошибка сохранения';
  };
@@ -254,6 +264,7 @@ function render(){
 }
 
 function halt(){
+ account();lastActive=0;showStats();
  playing=false;
  clearTimeout(timer);
  $('play').textContent='▶';
@@ -269,7 +280,7 @@ function tick(){
   else if(/[,;:]["»)]?$/.test(words[pos]||''))delay*=1.3;
  }
  timer=setTimeout(()=>{
-  if(pos>=words.length-1){stop();return}
+  account();bucket(day()).words++;if(pos>=words.length-1){if(books[current]&&!books[current].finished){books[current].finished=true;bucket(day()).finished++;}stop();return}
   pos++;render();
   if(pos%50===0)save();
   tick();
@@ -280,7 +291,7 @@ $('play').onclick=()=>{
  if(playing){stop();return}
  if(!words.length)return;
  if(pos>=words.length-1)pos=0;
- playing=true;$('play').textContent='Ⅱ';
+ playing=true;lastActive=Date.now();$('play').textContent='Ⅱ';
  render();tick();
 };
 
@@ -459,7 +470,7 @@ $('remove').onclick=()=>{
 };
 
 $('backup').onclick=()=>{
- stop();
+ stop();lastBackup=Date.now();save();showStats();
  const blob=new Blob([JSON.stringify(state())],{type:'application/json'});
  const url=URL.createObjectURL(blob);
  const a=document.createElement('a');
@@ -469,6 +480,7 @@ $('backup').onclick=()=>{
 };
 
 function applyState(d){
+ stats=d.stats||{};lastBackup=d.lastBackup||0;
  books=d.books||[];
  current=d.current||0;
  $('speed').value=d.speed||350;
@@ -504,6 +516,8 @@ async function init(){
  try{
   await openDB();
   const data=await restore();
+  try{const mirror=JSON.parse(localStorage.getItem(localKey)||'null');if(data&&mirror&&mirror.savedAt>(data.savedAt||0)){data.stats=mirror.stats;data.lastBackup=mirror.lastBackup;for(const b of data.books){const m=mirror.positions.find(p=>p.name===b.name&&p.length===b.text.length);if(m){b.pos=m.pos;b.marks=m.marks;b.finished=m.finished;}}}}catch(e){}
+  ready=true;
   applyState(data||{
    books:[{
     name:'Демонстрация',
@@ -521,6 +535,10 @@ async function init(){
   }catch(e){}
  }
 }
+$('quickBackup').onclick=()=>$('backup').click();
+setInterval(()=>{if(playing){account();showStats();}},1000);
+setInterval(()=>{if(playing)save();},5000);
+window.addEventListener('pagehide',()=>{stop();});
 init();
 </script>
 </body>
