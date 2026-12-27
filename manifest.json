@@ -1,0 +1,13 @@
+{
+  "name": "SpeedRead",
+  "short_name": "SpeedRead",
+  "description": "Персональное приложение для скорочтения",
+  "lang": "ru",
+  "id": "./",
+  "start_url": "./",
+  "scope": "./",
+  "display": "standalone",
+  "orientation": "portrait",
+  "background_color": "#111113",
+  "theme_color": "#111113"
+}
