@@ -1,9 +1,10 @@
-const CACHE = 'speedread-v2';
+const CACHE = 'speedread-v22';
 
 const FILES = [
   './',
   './index.html',
   './manifest.json',
+ './icon.png',
   'https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js',
   'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.min.js',
   'https://cdn.jsdelivr.net/npm/pdfjs-dist@3.11.174/build/pdf.worker.min.js'
